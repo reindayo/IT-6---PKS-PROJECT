@@ -1,0 +1,51 @@
+{
+  "db.js": {
+    "mtime": 1795967461.4403114,
+    "seen": 1795968385.3080275,
+    "ast_hash": "f62389bd2b666fcff47e46897479530d",
+    "semantic_hash": "f62389bd2b666fcff47e46897479530d"
+  },
+  "package.json": {
+    "mtime": 1795967461.4665604,
+    "seen": 1795968385.308467,
+    "ast_hash": "c11fba5180f24412b0bf43e4d1f2e9da",
+    "semantic_hash": "c11fba5180f24412b0bf43e4d1f2e9da"
+  },
+  "public/app.js": {
+    "mtime": 1795967461.5407596,
+    "seen": 1795968385.308696,
+    "ast_hash": "024b9ebc2845ffdf56359d2c9afb8d19",
+    "semantic_hash": "024b9ebc2845ffdf56359d2c9afb8d19"
+  },
+  "public/styles.css": {
+    "mtime": 1795967461.5584087,
+    "seen": 1795968385.3089316,
+    "ast_hash": "cba25d01160a4f5b4145790553cb7406",
+    "semantic_hash": "cba25d01160a4f5b4145790553cb7406",
+    "ast_empty": true
+  },
+  "server.js": {
+    "mtime": 1795967461.5009418,
+    "seen": 1795968385.3089378,
+    "ast_hash": "f80d0253468140cae1ba076a2e486e67",
+    "semantic_hash": "f80d0253468140cae1ba076a2e486e67"
+  },
+  "package-lock.json": {
+    "mtime": 1795967461.4565809,
+    "seen": 1795968385.3093634,
+    "ast_hash": "a293893fbe6ba5d9fe47c5d48b803473",
+    "semantic_hash": "a293893fbe6ba5d9fe47c5d48b803473"
+  },
+  "queries.sql": {
+    "mtime": 1795967461.4827957,
+    "seen": 1795968554.0911205,
+    "ast_hash": "b2a42115746b844853e2b6bc9ef46a55",
+    "semantic_hash": "b2a42115746b844853e2b6bc9ef46a55"
+  },
+  "schema_and_seed.sql": {
+    "mtime": 1795967461.4957993,
+    "seen": 1795968554.0911238,
+    "ast_hash": "eaaafdc1f7d734a0122d6639009855a5",
+    "semantic_hash": "eaaafdc1f7d734a0122d6639009855a5"
+  }
+}
