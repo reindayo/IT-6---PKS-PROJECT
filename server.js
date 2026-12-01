@@ -67,7 +67,7 @@ class ApiError extends Error {
 }
 
 function validationError(message, details) {
-  return new ApiError(422, 'VALIDATION_ERROR', message, details);
+  return new ApiError(400, 'VALIDATION_ERROR', message, details);
 }
 
 function asyncRoute(handler) {
@@ -244,7 +244,7 @@ async function customerExists(customerId) {
     [customerId]
   );
   if (rows.length === 0) {
-    throw validationError('customerId does not exist');
+    throw new ApiError(404, 'NOT_FOUND', `Customer ${customerId} does not exist`);
   }
 }
 
@@ -266,7 +266,7 @@ async function loadRateTier(rateTierId) {
     [rateTierId]
   );
   if (rows.length === 0) {
-    throw validationError('rateTierId does not exist');
+    throw new ApiError(404, 'NOT_FOUND', `Rate tier ${rateTierId} does not exist`);
   }
   if (!rows[0].tierActive || !rows[0].accommodationActive) {
     throw validationError('That accommodation or rate tier is not active');
@@ -434,7 +434,7 @@ app.post('/api/schedules', asyncRoute(async (req, res) => {
          check_in_date, check_out_date, person_count, downpayment_amount,
          payment_status, paid_at, notes)
      VALUES ($1, $2, $3, $4, $5::date, $6::date, $7, $8, $9,
-             CASE WHEN $9 = 'PAID' THEN NOW() ELSE NULL END, $10)
+              CASE WHEN $9::varchar = 'PAID' THEN LOCALTIMESTAMP ELSE NULL END, $10)
      ON CONFLICT (customer_id, accommodation_id, check_in_date) DO NOTHING
      RETURNING schedule_id`,
     [customerId, tier.accommodationId, rateTierId, bookingKind,
@@ -503,7 +503,7 @@ app.patch('/api/schedules/:id', asyncRoute(async (req, res) => {
        person_count = $8,
        downpayment_amount = $9,
        payment_status = $10,
-       paid_at = CASE WHEN $10 = 'PAID' THEN COALESCE(paid_at, NOW()) ELSE NULL END,
+        paid_at = CASE WHEN $10::varchar = 'PAID' THEN COALESCE(paid_at, LOCALTIMESTAMP) ELSE NULL END,
        notes = CASE WHEN $11::boolean THEN $12::text ELSE notes END
      WHERE schedule_id = $1`,
     [scheduleId, next.customerId, tier.accommodationId, next.rateTierId, bookingKind,
@@ -551,22 +551,25 @@ app.use((error, req, res, next) => {
     });
   }
   if (error.code === '23505') {
+    const message = /already booked|already exists/i.test(error.message || '')
+      ? error.message
+      : 'A record with that unique value already exists';
     return res.status(409).json({
-      error: { code: 'CONFLICT', message: 'A record with that unique value already exists' }
+      error: { code: 'CONFLICT', message }
     });
   }
   if (error.code === '23503') {
-    return res.status(422).json({
-      error: { code: 'VALIDATION_ERROR', message: 'A related customer, accommodation or rate tier does not exist' }
+    return res.status(404).json({
+      error: { code: 'NOT_FOUND', message: 'A related customer, accommodation or rate tier does not exist' }
     });
   }
   if (['23514', '22007', '22P02'].includes(error.code)) {
-    return res.status(422).json({
+    return res.status(400).json({
       error: { code: 'VALIDATION_ERROR', message: 'The value violates a database constraint' }
     });
   }
   if (error.code === 'P0001') {
-    return res.status(422).json({
+    return res.status(400).json({
       error: { code: 'VALIDATION_ERROR', message: error.message.replace(/^.*?:\s*/, '') }
     });
   }

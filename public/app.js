@@ -341,7 +341,7 @@ function renderRows(rows) {
       : `${row.nights} night${row.nights === 1 ? '' : 's'}`;
     const settleButton = row.paymentStatus === 'PAID'
       ? ''
-      : `<button class="button settle" type="button" data-action="settle" data-id="${row.scheduleId}">Settle Balance / Mark Paid</button>`;
+      : `<button class="button settle" type="button" data-action="settle" data-id="${row.scheduleId}">Settle</button>`;
     return `
       <tr>
         <td>
@@ -377,6 +377,10 @@ function renderRows(rows) {
 
 async function loadSchedules() {
   const data = await apiRequest(scheduleQuery());
+  if (data.pagination.totalPages > 0 && state.page > data.pagination.totalPages) {
+    state.page = data.pagination.totalPages;
+    return loadSchedules();
+  }
   state.schedules = data.data;
   state.totalPages = data.pagination.totalPages;
   renderRows(state.schedules);
@@ -458,6 +462,21 @@ async function handleCustomerSubmit(event) {
 
 async function handleScheduleSubmit(event) {
   event.preventDefault();
+  const tier = selectedTier();
+  if (!tier) {
+    showToast('Choose an accommodation / rate tier.', true);
+    return;
+  }
+  const checkIn = elements.checkInDate.value;
+  const checkOut = elements.checkOutDate.value;
+  if (isEventTier(tier) && checkOut !== checkIn) {
+    showToast('An exclusive event must use the same date for check-in and check-out.', true);
+    return;
+  }
+  if (!isEventTier(tier) && checkOut <= checkIn) {
+    showToast('Check-out must be after check-in.', true);
+    return;
+  }
   const submitButton = elements.scheduleForm.querySelector('button[type="submit"]');
   submitButton.disabled = true;
   try {
@@ -478,6 +497,8 @@ async function handleScheduleSubmit(event) {
 async function handleEditSubmit(event) {
   event.preventDefault();
   if (state.editingId === null) return;
+  const submitButton = elements.editForm.querySelector('button[type="submit"]');
+  submitButton.disabled = true;
   try {
     await apiRequest(`/api/schedules/${state.editingId}`, {
       method: 'PATCH',
@@ -489,6 +510,8 @@ async function handleEditSubmit(event) {
     showToast('Booking updated.');
   } catch (error) {
     showToast(error.message, true);
+  } finally {
+    submitButton.disabled = false;
   }
 }
 
@@ -551,7 +574,24 @@ function handleSearchInput() {
   }, 180);
 }
 
+function dateFiltersAreValid() {
+  const from = elements.filterFrom.value;
+  const to = elements.filterTo.value;
+  if (from && to && to < from) {
+    showToast('To date must be on or after From date.', true);
+    return false;
+  }
+  return true;
+}
+
 function bindEvents() {
+  const personDialog = document.getElementById('personDialog');
+  const bookingDialog = document.getElementById('bookingDialog');
+  document.getElementById('openPersonDialog').addEventListener('click', () => personDialog.showModal());
+  document.getElementById('openBookingDialog').addEventListener('click', () => bookingDialog.showModal());
+  document.getElementById('closePersonDialog').addEventListener('click', () => personDialog.close());
+  document.getElementById('closeBookingDialog').addEventListener('click', () => bookingDialog.close());
+
   elements.accommodationSelect.addEventListener('change', handleTierChange);
   elements.checkInDate.addEventListener('change', handleDateChange);
   elements.checkOutDate.addEventListener('change', handleDateChange);
@@ -567,6 +607,7 @@ function bindEvents() {
 
   [elements.filterStatus, elements.filterCustomer, elements.filterFrom, elements.filterTo]
     .forEach((input) => input.addEventListener('change', () => {
+      if (!dateFiltersAreValid()) return;
       state.page = 1;
       loadSchedules().catch((error) => showToast(error.message, true));
     }));

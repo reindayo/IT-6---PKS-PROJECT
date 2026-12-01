@@ -139,8 +139,8 @@ Request example:
 }
 `
 
-Status codes: 201 created, 204 deleted, 422 validation/constraint error,
-409 duplicate, 404 not found, 500 unexpected server error.
+Status codes: 200 success, 201 created, 204 deleted, 400 bad input,
+409 conflict or duplicate, 404 not found, 500 unexpected server error.
 
 ## Design notes
 
