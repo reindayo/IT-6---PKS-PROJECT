@@ -135,12 +135,12 @@ function formatRange(row) {
   if (row.bookingKind === 'EVENT_5HR') {
     return {
       main: formatDateLabel(row.checkInDate),
-      sub: row.timeWindow || '5-Hour Event Window'
+      sub: ''
     };
   }
   return {
     main: `${formatDateLabel(row.checkInDate)} → ${formatDateLabel(row.checkOutDate)}`,
-    sub: row.timeWindow || 'Check-in: 1:00 PM / Check-out: 11:00 AM'
+    sub: ''
   };
 }
 
