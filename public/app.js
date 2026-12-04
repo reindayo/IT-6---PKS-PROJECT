@@ -10,6 +10,18 @@ const state = {
   editingId: null
 };
 
+const comboboxState = {
+  isOpen: false,
+  items: [],
+  total: 0,
+  activeIndex: -1,
+  selectedCustomer: null,
+  isAddingNew: false,
+  query: '',
+  abortController: null,
+  debounceTimer: null
+};
+
 let searchTimer = null;
 
 const elements = {
@@ -23,7 +35,20 @@ const elements = {
   editDialog: document.getElementById('editDialog'),
   editIdLabel: document.getElementById('editIdLabel'),
   editEstimate: document.getElementById('editEstimate'),
-  customerSelect: document.getElementById('customerSelect'),
+  personCombobox: document.getElementById('personCombobox'),
+  customerIdInput: document.getElementById('customerIdInput'),
+  personComboboxInput: document.getElementById('personComboboxInput'),
+  personComboboxClear: document.getElementById('personComboboxClear'),
+  personComboboxDropdown: document.getElementById('personComboboxDropdown'),
+  personComboboxHeading: document.getElementById('personComboboxHeading'),
+  personComboboxMeta: document.getElementById('personComboboxMeta'),
+  personComboboxList: document.getElementById('personComboboxList'),
+  personComboboxFooter: document.getElementById('personComboboxFooter'),
+  returningGuestBadge: document.getElementById('returningGuestBadge'),
+  newGuestPanel: document.getElementById('newGuestPanel'),
+  newGuestName: document.getElementById('newGuestName'),
+  newGuestPhone: document.getElementById('newGuestPhone'),
+  cancelNewGuest: document.getElementById('cancelNewGuest'),
   accommodationSelect: document.getElementById('accommodationSelect'),
   rateHint: document.getElementById('rateHint'),
   checkInDate: document.getElementById('checkInDate'),
@@ -292,16 +317,6 @@ async function loadCustomers() {
   const data = await apiRequest('/api/customers?pageSize=100');
   state.customers = data.data;
   fillSelect(
-    elements.customerSelect,
-    state.customers.map((customer) => ({
-      customerId: customer.customerId,
-      label: `${customer.fullName} · ${customer.phone}`
-    })),
-    'Choose person',
-    'label',
-    'customerId'
-  );
-  fillSelect(
     elements.filterCustomer,
     state.customers.map((customer) => ({
       customerId: customer.customerId,
@@ -311,6 +326,316 @@ async function loadCustomers() {
     'label',
     'customerId'
   );
+}
+
+function normalizePhoneDigits(value) {
+  return String(value || '').replace(/[\s-]/g, '');
+}
+
+function highlightMatch(text, query) {
+  const source = String(text ?? '');
+  const trimmed = String(query ?? '').trim();
+  if (!trimmed) return escapeHtml(source);
+
+  const lowerSource = source.toLowerCase();
+  const lowerQuery = trimmed.toLowerCase();
+  const directIdx = lowerSource.indexOf(lowerQuery);
+  if (directIdx !== -1) {
+    const before = source.slice(0, directIdx);
+    const match = source.slice(directIdx, directIdx + trimmed.length);
+    const after = source.slice(directIdx + trimmed.length);
+    return `${escapeHtml(before)}<mark class="combobox-highlight">${escapeHtml(match)}</mark>${escapeHtml(after)}`;
+  }
+
+  const compactQuery = normalizePhoneDigits(trimmed).toLowerCase();
+  if (!compactQuery) return escapeHtml(source);
+
+  const map = [];
+  let compactSource = '';
+  for (let i = 0; i < source.length; i += 1) {
+    const ch = source[i];
+    if (ch !== ' ' && ch !== '-') {
+      map.push(i);
+      compactSource += ch.toLowerCase();
+    }
+  }
+  const compactIdx = compactSource.indexOf(compactQuery);
+  if (compactIdx === -1) return escapeHtml(source);
+
+  const start = map[compactIdx];
+  const end = map[compactIdx + compactQuery.length - 1] + 1;
+  return `${escapeHtml(source.slice(0, start))}<mark class="combobox-highlight">${escapeHtml(source.slice(start, end))}</mark>${escapeHtml(source.slice(end))}`;
+}
+
+function hasExactGuestMatch(items, query) {
+  const trimmed = query.trim();
+  if (!trimmed) return false;
+  const lower = trimmed.toLowerCase();
+  const compact = normalizePhoneDigits(trimmed);
+  return items.some((item) => {
+    const nameMatch = String(item.full_name || '').toLowerCase() === lower;
+    const phoneMatch = compact.length >= 7 && normalizePhoneDigits(item.phone) === compact;
+    return nameMatch || phoneMatch;
+  });
+}
+
+function closeComboboxDropdown() {
+  comboboxState.isOpen = false;
+  comboboxState.activeIndex = -1;
+  elements.personComboboxDropdown.hidden = true;
+  elements.personComboboxInput.setAttribute('aria-expanded', 'false');
+  elements.personComboboxInput.setAttribute('aria-activedescendant', '');
+}
+
+function updateComboboxActiveOption() {
+  const options = elements.personComboboxList.querySelectorAll('.combobox-option');
+  const addBtn = document.getElementById('comboboxAddBtn');
+  let activeId = '';
+
+  options.forEach((opt, idx) => {
+    const isActive = idx === comboboxState.activeIndex;
+    opt.classList.toggle('is-active', isActive);
+    if (isActive) activeId = opt.id;
+  });
+
+  if (addBtn) {
+    const isAddActive = comboboxState.activeIndex === comboboxState.items.length;
+    addBtn.classList.toggle('is-active', isAddActive);
+    if (isAddActive) activeId = addBtn.id;
+  }
+
+  elements.personComboboxInput.setAttribute('aria-activedescendant', activeId);
+
+  if (activeId) {
+    const activeEl = document.getElementById(activeId);
+    if (activeEl) activeEl.scrollIntoView({ block: 'nearest' });
+  }
+}
+
+function renderComboboxDropdown() {
+  const { items, total, query } = comboboxState;
+  const trimmedQuery = query.trim();
+  const isSearch = trimmedQuery.length > 0;
+
+  elements.personComboboxHeading.textContent = isSearch ? 'MATCHING GUESTS' : 'RECENT GUESTS';
+  elements.personComboboxMeta.textContent = isSearch
+    ? `${total} found`
+    : `Showing ${items.length} of ${total}`;
+
+  if (items.length === 0) {
+    elements.personComboboxList.innerHTML = '<li class="combobox-empty" role="presentation">No matching guests found</li>';
+  } else {
+    const selectedId = elements.customerIdInput.value;
+    elements.personComboboxList.innerHTML = items.map((item, idx) => {
+      const id = item.id ?? item.customerId;
+      const name = item.full_name ?? item.fullName;
+      const count = Number(item.booking_count ?? 0);
+      const isSelected = String(id) === String(selectedId);
+      const isActive = idx === comboboxState.activeIndex;
+      const countLabel = `${count} ${count === 1 ? 'booking' : 'bookings'}`;
+      return `
+        <li
+          id="person-option-${escapeHtml(id)}"
+          class="combobox-option${isSelected ? ' is-selected' : ''}${isActive ? ' is-active' : ''}"
+          role="option"
+          aria-selected="${isSelected ? 'true' : 'false'}"
+          data-index="${idx}"
+        >
+          <span class="combobox-option-name">${highlightMatch(name, trimmedQuery)}</span>
+          <span class="combobox-option-right">
+            <span class="combobox-option-phone">${highlightMatch(item.phone, trimmedQuery)}</span>
+            <span class="combobox-count-pill">${escapeHtml(countLabel)}</span>
+          </span>
+        </li>`;
+    }).join('');
+  }
+
+  const showAddFooter = isSearch && !hasExactGuestMatch(items, trimmedQuery);
+  if (showAddFooter) {
+    const isAddActive = comboboxState.activeIndex === items.length;
+    elements.personComboboxFooter.innerHTML = `
+      <button
+        type="button"
+        id="comboboxAddBtn"
+        class="combobox-add-btn${isAddActive ? ' is-active' : ''}"
+        role="option"
+        aria-selected="false"
+        data-index="${items.length}"
+      >+ Add &ldquo;${escapeHtml(trimmedQuery)}&rdquo; as new customer</button>`;
+    elements.personComboboxFooter.hidden = false;
+  } else {
+    elements.personComboboxFooter.innerHTML = '';
+    elements.personComboboxFooter.hidden = true;
+  }
+
+  updateComboboxActiveOption();
+}
+
+async function fetchComboboxCustomers(query) {
+  if (comboboxState.abortController) {
+    comboboxState.abortController.abort();
+  }
+  const controller = new AbortController();
+  comboboxState.abortController = controller;
+
+  const params = new URLSearchParams({ limit: '8' });
+  if (query.trim()) params.set('q', query.trim());
+
+  try {
+    const payload = await apiRequest(`/api/customers?${params.toString()}`, {
+      signal: controller.signal
+    });
+    if (controller.signal.aborted) return;
+    comboboxState.items = payload.data || [];
+    comboboxState.total = payload.meta?.total ?? payload.pagination?.totalItems ?? comboboxState.items.length;
+    const hasFooter = query.trim().length > 0 && !hasExactGuestMatch(comboboxState.items, query);
+    comboboxState.activeIndex = comboboxState.items.length > 0 ? 0 : (hasFooter ? 0 : -1);
+    renderComboboxDropdown();
+  } catch (error) {
+    if (error.name === 'AbortError') return;
+    showToast(error.message, true);
+  }
+}
+
+function openComboboxDropdown() {
+  comboboxState.isOpen = true;
+  elements.personComboboxDropdown.hidden = false;
+  elements.personComboboxInput.setAttribute('aria-expanded', 'true');
+  const query = comboboxState.selectedCustomer ? '' : elements.personComboboxInput.value;
+  comboboxState.query = query;
+  fetchComboboxCustomers(query);
+}
+
+function selectComboboxCustomer(customer) {
+  const id = customer.id ?? customer.customerId;
+  const name = customer.full_name ?? customer.fullName;
+  const count = Number(customer.booking_count ?? 0);
+
+  comboboxState.selectedCustomer = customer;
+  comboboxState.isAddingNew = false;
+  comboboxState.query = '';
+
+  elements.customerIdInput.value = String(id);
+  elements.personComboboxInput.value = `${name} • ${customer.phone}`;
+  elements.personComboboxClear.hidden = false;
+  elements.newGuestPanel.hidden = true;
+  elements.returningGuestBadge.textContent = `Returning guest • ${customer.phone} • ${count} prior ${count === 1 ? 'booking' : 'bookings'}`;
+  elements.returningGuestBadge.hidden = false;
+
+  closeComboboxDropdown();
+}
+
+function clearComboboxSelection({ refocus = true } = {}) {
+  comboboxState.selectedCustomer = null;
+  comboboxState.isAddingNew = false;
+  comboboxState.query = '';
+
+  elements.customerIdInput.value = '';
+  elements.personComboboxInput.value = '';
+  elements.personComboboxClear.hidden = true;
+  elements.returningGuestBadge.hidden = true;
+  elements.returningGuestBadge.textContent = '';
+  elements.newGuestPanel.hidden = true;
+  elements.newGuestName.value = '';
+  elements.newGuestPhone.value = '';
+
+  if (refocus) {
+    elements.personComboboxInput.focus();
+    openComboboxDropdown();
+  } else {
+    closeComboboxDropdown();
+  }
+}
+
+function openNewGuestPanel(typedText) {
+  const trimmed = String(typedText || '').trim();
+  closeComboboxDropdown();
+  comboboxState.isAddingNew = true;
+  comboboxState.selectedCustomer = null;
+  elements.customerIdInput.value = '';
+  elements.returningGuestBadge.hidden = true;
+  elements.personComboboxClear.hidden = false;
+  elements.newGuestPanel.hidden = false;
+
+  const looksLikePhone = /^[\d+\s-]+$/.test(trimmed);
+  if (looksLikePhone) {
+    elements.newGuestName.value = '';
+    elements.newGuestPhone.value = trimmed;
+    elements.newGuestName.focus();
+  } else {
+    elements.newGuestName.value = trimmed;
+    elements.newGuestPhone.value = '';
+    elements.newGuestPhone.focus();
+  }
+}
+
+function handleComboboxInput() {
+  if (comboboxState.selectedCustomer) {
+    comboboxState.selectedCustomer = null;
+    elements.customerIdInput.value = '';
+    elements.returningGuestBadge.hidden = true;
+    elements.returningGuestBadge.textContent = '';
+  }
+  if (comboboxState.isAddingNew) {
+    comboboxState.isAddingNew = false;
+    elements.newGuestPanel.hidden = true;
+  }
+
+  const value = elements.personComboboxInput.value;
+  comboboxState.query = value;
+  elements.personComboboxClear.hidden = value.length === 0;
+
+  if (!comboboxState.isOpen) {
+    comboboxState.isOpen = true;
+    elements.personComboboxDropdown.hidden = false;
+    elements.personComboboxInput.setAttribute('aria-expanded', 'true');
+  }
+
+  clearTimeout(comboboxState.debounceTimer);
+  comboboxState.debounceTimer = setTimeout(() => {
+    fetchComboboxCustomers(value);
+  }, 200);
+}
+
+function handleComboboxKeyDown(event) {
+  const hasFooter = !elements.personComboboxFooter.hidden;
+  const totalOptions = comboboxState.items.length + (hasFooter ? 1 : 0);
+
+  if (event.key === 'ArrowDown') {
+    event.preventDefault();
+    if (!comboboxState.isOpen) {
+      openComboboxDropdown();
+      return;
+    }
+    if (totalOptions > 0) {
+      comboboxState.activeIndex = Math.min(comboboxState.activeIndex + 1, totalOptions - 1);
+      updateComboboxActiveOption();
+    }
+  } else if (event.key === 'ArrowUp') {
+    event.preventDefault();
+    if (!comboboxState.isOpen) {
+      openComboboxDropdown();
+      return;
+    }
+    if (totalOptions > 0) {
+      comboboxState.activeIndex = Math.max(comboboxState.activeIndex - 1, 0);
+      updateComboboxActiveOption();
+    }
+  } else if (event.key === 'Enter') {
+    if (!comboboxState.isOpen) return;
+    event.preventDefault();
+    if (comboboxState.activeIndex >= 0 && comboboxState.activeIndex < comboboxState.items.length) {
+      selectComboboxCustomer(comboboxState.items[comboboxState.activeIndex]);
+    } else if (hasFooter && comboboxState.activeIndex === comboboxState.items.length) {
+      openNewGuestPanel(elements.personComboboxInput.value);
+    }
+  } else if (event.key === 'Escape') {
+    if (comboboxState.isOpen) {
+      event.preventDefault();
+      event.stopPropagation();
+      closeComboboxDropdown();
+    }
+  }
 }
 
 function scheduleQuery() {
@@ -431,6 +756,7 @@ function formValues(form) {
 
 function resetScheduleForm() {
   elements.scheduleForm.reset();
+  clearComboboxSelection({ refocus: false });
   elements.checkInDate.value = '2026-11-02';
   elements.checkOutDate.value = '2026-11-05';
   elements.personCount.value = '2';
@@ -451,7 +777,7 @@ async function handleCustomerSubmit(event) {
     elements.customerForm.reset();
     await refresh();
     await loadCustomers();
-    elements.customerSelect.value = String(created.customerId);
+    selectComboboxCustomer(created);
     showToast(`Person ${created.fullName} saved.`);
   } catch (error) {
     showToast(error.message, true);
@@ -477,15 +803,42 @@ async function handleScheduleSubmit(event) {
     showToast('Check-out must be after check-in.', true);
     return;
   }
+
   const submitButton = elements.scheduleForm.querySelector('button[type="submit"]');
   submitButton.disabled = true;
   try {
+    if (comboboxState.isAddingNew) {
+      const fullName = elements.newGuestName.value.trim();
+      const phone = elements.newGuestPhone.value.trim();
+      if (fullName.length < 2) {
+        showToast('Enter a full name (at least 2 characters) for the new guest.', true);
+        elements.newGuestName.focus();
+        return;
+      }
+      if (phone.length < 7) {
+        showToast('Enter a valid Philippine mobile number (+63 9XX XXX XXXX).', true);
+        elements.newGuestPhone.focus();
+        return;
+      }
+      const customer = await apiRequest('/api/customers', {
+        method: 'POST',
+        body: JSON.stringify({ fullName, phone, findOrCreate: true })
+      });
+      selectComboboxCustomer(customer);
+    }
+
+    if (!elements.customerIdInput.value) {
+      showToast('Select a guest or add a new customer.', true);
+      elements.personComboboxInput.focus();
+      return;
+    }
+
     await apiRequest('/api/schedules', {
       method: 'POST',
       body: JSON.stringify(formValues(elements.scheduleForm))
     });
     resetScheduleForm();
-    await refresh();
+    await Promise.all([refresh(), loadCustomers()]);
     showToast('Booking created.');
   } catch (error) {
     showToast(error.message, true);
@@ -590,7 +943,49 @@ function bindEvents() {
   document.getElementById('openPersonDialog').addEventListener('click', () => personDialog.showModal());
   document.getElementById('openBookingDialog').addEventListener('click', () => bookingDialog.showModal());
   document.getElementById('closePersonDialog').addEventListener('click', () => personDialog.close());
-  document.getElementById('closeBookingDialog').addEventListener('click', () => bookingDialog.close());
+  document.getElementById('closeBookingDialog').addEventListener('click', () => {
+    closeComboboxDropdown();
+    bookingDialog.close();
+  });
+
+  bookingDialog.addEventListener('cancel', (event) => {
+    if (comboboxState.isOpen) {
+      event.preventDefault();
+      closeComboboxDropdown();
+    }
+  });
+
+  elements.personComboboxInput.addEventListener('focus', openComboboxDropdown);
+  elements.personComboboxInput.addEventListener('click', () => {
+    if (!comboboxState.isOpen) openComboboxDropdown();
+  });
+  elements.personComboboxInput.addEventListener('input', handleComboboxInput);
+  elements.personComboboxInput.addEventListener('keydown', handleComboboxKeyDown);
+  elements.personComboboxClear.addEventListener('click', () => clearComboboxSelection({ refocus: true }));
+  elements.cancelNewGuest.addEventListener('click', () => clearComboboxSelection({ refocus: true }));
+
+  elements.personComboboxList.addEventListener('mousedown', (event) => {
+    const option = event.target.closest('.combobox-option');
+    if (!option) return;
+    event.preventDefault();
+    const idx = Number(option.dataset.index);
+    if (Number.isInteger(idx) && comboboxState.items[idx]) {
+      selectComboboxCustomer(comboboxState.items[idx]);
+    }
+  });
+
+  elements.personComboboxFooter.addEventListener('mousedown', (event) => {
+    const btn = event.target.closest('#comboboxAddBtn');
+    if (!btn) return;
+    event.preventDefault();
+    openNewGuestPanel(elements.personComboboxInput.value);
+  });
+
+  document.addEventListener('mousedown', (event) => {
+    if (comboboxState.isOpen && !elements.personCombobox.contains(event.target)) {
+      closeComboboxDropdown();
+    }
+  });
 
   elements.accommodationSelect.addEventListener('change', handleTierChange);
   elements.checkInDate.addEventListener('change', handleDateChange);

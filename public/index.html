@@ -170,11 +170,56 @@
       <button class="icon-button" type="button" id="closeBookingDialog" aria-label="Close booking form">&times;</button>
     </div>
     <form id="scheduleForm" class="form-grid" novalidate>
-      <label class="field">Person
-        <select name="customerId" id="customerSelect" required>
-          <option value="">Loading persons...</option>
-        </select>
-      </label>
+      <div class="field person-field">
+        <label for="personComboboxInput">Person</label>
+        <div class="combobox" id="personCombobox">
+          <input type="hidden" name="customerId" id="customerIdInput">
+          <div class="combobox-input-wrap">
+            <input
+              type="text"
+              id="personComboboxInput"
+              class="combobox-input"
+              role="combobox"
+              aria-autocomplete="list"
+              aria-expanded="false"
+              aria-controls="personComboboxList"
+              aria-activedescendant=""
+              placeholder="Search guest name or mobile..."
+              autocomplete="off"
+            >
+            <button
+              type="button"
+              id="personComboboxClear"
+              class="combobox-clear"
+              aria-label="Clear selected guest"
+              hidden
+            >&times;</button>
+          </div>
+          <div id="personComboboxDropdown" class="combobox-dropdown" hidden>
+            <div class="combobox-header">
+              <span id="personComboboxHeading" class="combobox-heading">RECENT GUESTS</span>
+              <span id="personComboboxMeta" class="combobox-meta">Showing 0 of 0</span>
+            </div>
+            <ul id="personComboboxList" class="combobox-list" role="listbox" aria-label="Guests"></ul>
+            <div id="personComboboxFooter" class="combobox-footer" hidden></div>
+          </div>
+        </div>
+        <div id="returningGuestBadge" class="returning-guest-badge" role="status" aria-live="polite" hidden></div>
+        <div id="newGuestPanel" class="new-guest-panel" hidden>
+          <div class="new-guest-head">
+            <span class="new-guest-title">New walk-in guest</span>
+            <button type="button" id="cancelNewGuest" class="new-guest-cancel">Cancel</button>
+          </div>
+          <div class="new-guest-fields">
+            <label class="new-guest-field">Full name
+              <input type="text" id="newGuestName" maxlength="100" placeholder="e.g. Juan Dela Cruz" autocomplete="name">
+            </label>
+            <label class="new-guest-field">Mobile number
+              <input type="tel" id="newGuestPhone" maxlength="20" placeholder="+63 9XX XXX XXXX" autocomplete="tel">
+            </label>
+          </div>
+        </div>
+      </div>
       <label class="field">Accommodation / rate tier
         <select name="rateTierId" id="accommodationSelect" required>
           <option value="">Loading accommodations...</option>

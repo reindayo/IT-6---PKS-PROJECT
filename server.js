@@ -320,45 +320,155 @@ app.get('/api/options', asyncRoute(async (req, res) => {
 }));
 
 app.get('/api/customers', asyncRoute(async (req, res) => {
-  const { page, pageSize } = pageParams(req.query);
-  const search = typeof req.query.search === 'string' ? req.query.search.trim().slice(0, 100) : '';
-  const { rows } = await pool.query(
-    `SELECT customer_id AS "customerId",
-            full_name AS "fullName",
-            email, phone, address,
-            created_at AS "createdAt",
-            COUNT(*) OVER() AS total_items
-     FROM customers
-     WHERE $1 = '' OR full_name ILIKE '%' || $1 || '%'
-                   OR email ILIKE '%' || $1 || '%'
-                   OR phone ILIKE '%' || $1 || '%'
-     ORDER BY customer_id
-     LIMIT $2 OFFSET $3`,
-    [search, pageSize, (page - 1) * pageSize]
-  );
-  res.json(paginate(rows, page, pageSize));
+  const hasSearchOrLimit = req.query.q !== undefined || req.query.limit !== undefined;
+  const rawQuery = typeof req.query.q === 'string'
+    ? req.query.q
+    : (typeof req.query.search === 'string' ? req.query.search : '');
+  const q = rawQuery.trim().slice(0, 100);
+
+  let limit = 8;
+  let offset = 0;
+  let page = 1;
+  if (req.query.limit !== undefined || hasSearchOrLimit || req.query.pageSize === undefined) {
+    const parsedLimit = Number.parseInt(req.query.limit, 10);
+    limit = Number.isInteger(parsedLimit) && parsedLimit > 0 ? Math.min(parsedLimit, 20) : 8;
+  } else {
+    const paged = pageParams(req.query);
+    limit = paged.pageSize;
+    page = paged.page;
+    offset = (page - 1) * limit;
+  }
+
+  let rows;
+  if (q === '') {
+    ({ rows } = await pool.query(
+      `SELECT c.customer_id AS id,
+              c.customer_id AS "customerId",
+              c.full_name,
+              c.full_name AS "fullName",
+              c.email,
+              c.phone,
+              c.address,
+              c.created_at AS "createdAt",
+              COUNT(s.schedule_id)::int AS booking_count,
+              COUNT(*) OVER()::int AS total_items
+       FROM customers c
+       LEFT JOIN schedules s ON s.customer_id = c.customer_id
+       GROUP BY c.customer_id
+       ORDER BY MAX(COALESCE(s.updated_at, s.created_at)) DESC NULLS LAST, c.customer_id DESC
+       LIMIT $1 OFFSET $2`,
+      [limit, offset]
+    ));
+  } else {
+    const compactQ = q.replace(/[\s-]/g, '');
+    const namePattern = `%${q}%`;
+    const phonePattern = `%${compactQ}%`;
+    const prefixPattern = `${q}%`;
+    ({ rows } = await pool.query(
+      `SELECT c.customer_id AS id,
+              c.customer_id AS "customerId",
+              c.full_name,
+              c.full_name AS "fullName",
+              c.email,
+              c.phone,
+              c.address,
+              c.created_at AS "createdAt",
+              COUNT(s.schedule_id)::int AS booking_count,
+              COUNT(*) OVER()::int AS total_items
+       FROM customers c
+       LEFT JOIN schedules s ON s.customer_id = c.customer_id
+       WHERE c.full_name ILIKE $1
+          OR ($2 <> '%%' AND REPLACE(REPLACE(c.phone, ' ', ''), '-', '') ILIKE $2)
+       GROUP BY c.customer_id
+       ORDER BY
+         CASE WHEN c.full_name ILIKE $3 THEN 0 ELSE 1 END,
+         MAX(COALESCE(s.updated_at, s.created_at)) DESC NULLS LAST,
+         c.customer_id DESC
+       LIMIT $4`,
+      [namePattern, phonePattern, prefixPattern, limit]
+    ));
+  }
+
+  const result = paginate(rows, page, limit);
+  res.json({
+    ...result,
+    meta: {
+      total: result.pagination.totalItems,
+      returned: result.data.length,
+      limit
+    }
+  });
 }));
 
 app.post('/api/customers', asyncRoute(async (req, res) => {
   const fullName = requiredString(req.body.fullName, 'fullName', 100);
-  const email = requiredString(req.body.email, 'email', 180).toLowerCase();
-  if (!EMAIL_PATTERN.test(email)) {
-    throw validationError('email is not a valid address');
+  if (fullName.length < 2) {
+    throw validationError('fullName must be at least 2 characters');
   }
   const phone = requirePhone(req.body.phone);
+  const compactPhone = phone.replace(/[\s-]/g, '');
+  const canonicalPhone = compactPhone.startsWith('09')
+    ? `+63${compactPhone.slice(1)}`
+    : compactPhone;
+
+  const hasEmail = typeof req.body.email === 'string' && req.body.email.trim() !== '';
+  let email;
+  if (hasEmail) {
+    email = requiredString(req.body.email, 'email', 180).toLowerCase();
+    if (!EMAIL_PATTERN.test(email)) {
+      throw validationError('email is not a valid address');
+    }
+  } else {
+    const digits = canonicalPhone.replace(/\D/g, '');
+    email = `walkin.${digits}.${Date.now()}@pksresort.local`;
+  }
   const address = optionalString(req.body.address, 'address', 200);
+
+  const existingByPhone = await pool.query(
+    `SELECT c.customer_id AS id,
+            c.customer_id AS "customerId",
+            c.full_name,
+            c.full_name AS "fullName",
+            c.email,
+            c.phone,
+            c.address,
+            COUNT(s.schedule_id)::int AS booking_count
+     FROM customers c
+     LEFT JOIN schedules s ON s.customer_id = c.customer_id
+     WHERE CASE
+             WHEN REPLACE(REPLACE(c.phone, ' ', ''), '-', '') LIKE '09%'
+             THEN '+63' || SUBSTRING(REPLACE(REPLACE(c.phone, ' ', ''), '-', '') FROM 2)
+             ELSE REPLACE(REPLACE(c.phone, ' ', ''), '-', '')
+           END = $1
+     GROUP BY c.customer_id
+     LIMIT 1`,
+    [canonicalPhone]
+  );
+
+  if (existingByPhone.rows.length > 0) {
+    if (req.body.findOrCreate === true || !hasEmail) {
+      return res.status(200).json({ ...existingByPhone.rows[0], existing: true });
+    }
+    throw new ApiError(409, 'DUPLICATE_PHONE', 'A customer with that phone number already exists');
+  }
 
   const { rows } = await pool.query(
     `INSERT INTO customers (full_name, email, phone, address)
      VALUES ($1, $2, $3, $4)
      ON CONFLICT (email) DO NOTHING
-     RETURNING customer_id AS "customerId", full_name AS "fullName", email, phone, address`,
+     RETURNING customer_id AS id,
+               customer_id AS "customerId",
+               full_name,
+               full_name AS "fullName",
+               email,
+               phone,
+               address`,
     [fullName, email, phone, address]
   );
   if (rows.length === 0) {
     throw new ApiError(409, 'DUPLICATE_EMAIL', 'A customer with that email already exists');
   }
-  res.status(201).json(rows[0]);
+  res.status(201).json({ ...rows[0], booking_count: 0 });
 }));
 
 app.get('/api/schedules', asyncRoute(async (req, res) => {
